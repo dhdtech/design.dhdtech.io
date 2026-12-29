@@ -14,10 +14,15 @@
    [app.setup :as-alias setup]
    [app.tokens :as tokens]))
 
+(def ^:private accepted-issuers
+  #{"access-token" "urn:penpot:mcp-token"})
+
 (defn decode-token
   [cfg token]
   (try
-    (tokens/verify cfg {:token token :iss "access-token"})
+    (let [claims (tokens/verify cfg {:token token})]
+      (when (contains? accepted-issuers (:iss claims))
+        claims))
     (catch Throwable cause
       (l/trc :hint "exception on decoding token"
              :token token
@@ -43,23 +48,29 @@
     (let [{:keys [type claims]} (get request ::http/auth-data)]
       (if (= :token type)
         (let [{:keys [perms profile-id expires-at type]} (some->> claims (get-token-data pool))
-              token-id (get claims :tid)]
-          (handler (cond-> request
-                     (some? perms)
-                     (assoc ::perms perms)
-                     (some? profile-id)
-                     (assoc ::profile-id profile-id)
-                     (some? expires-at)
-                     (assoc ::expires-at expires-at)
-                     (some? token-id)
-                     (assoc ::id token-id)
-                     (some? type)
-                     (assoc ::type type))))
+              token-id      (get claims :tid)
+              allowed?      (if (= type "mcp")
+                              (contains? cf/flags :mcp)
+                              (contains? cf/flags :access-tokens))]
+          (handler (if-not allowed?
+                     request
+                     (cond-> request
+                       (some? perms)
+                       (assoc ::perms perms)
+                       (some? profile-id)
+                       (assoc ::profile-id profile-id)
+                       (some? expires-at)
+                       (assoc ::expires-at expires-at)
+                       (some? token-id)
+                       (assoc ::id token-id)
+                       (some? type)
+                       (assoc ::type type)))))
 
         (handler request)))))
 
 (def authz
   {:name ::authz
    :compile (fn [& _]
-              (when (contains? cf/flags :access-tokens)
+              (when (or (contains? cf/flags :access-tokens)
+                        (contains? cf/flags :mcp))
                 wrap-authz))})

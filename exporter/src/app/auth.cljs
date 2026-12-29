@@ -5,13 +5,12 @@
 ;; Copyright (c) KALEIDOS SUBSIDIARY SL
 
 (ns app.auth
-  "Resolves the caller's session cookie to a real profile id.
+  "Resolves the caller's token to a real profile id.
 
-  The export commands take `:profile-id` from the request body, which was
-  harmless while it only picked a pub/sub topic. The job API can read and
-  cancel other people's work, so its ownership comes from the session: the
-  token goes to the backend's `get-profile` command, which answers with the
-  anonymous profile (`uuid/zero`) when it is not a valid session.
+  Tokens are either access tokens (`Authorization: Token <token>`) or session
+  tokens (`Cookie auth-token=<token>`). The token goes to the backend's
+  `get-profile` command, which answers with the anonymous profile
+  (`uuid/zero`) when it is not valid.
 
   Results are memoized briefly, so a burst of export calls from one client is
   one round trip rather than one per request."
@@ -30,12 +29,32 @@
 (defonce ^:private cache (atom {}))
 
 (defn- put-in-cache
-  "Stores the resolution by session token and removes expired entries.
+  "Stores the resolution by token and removes expired entries.
   Without cleanup, long-lived exporters accumulate stale entries"
-  [cache token profile-id now]
+  [cache token auth now]
   (-> (into {} (remove (fn [[_ {:keys [expires-at]}]] (<= expires-at now))) cache)
-      (assoc token {:profile-id profile-id
+      (assoc token {:auth auth
                     :expires-at (+ now cache-ttl-ms)})))
+
+(defn auth-headers
+  "Auth headers for backend RPC calls: access tokens use `Authorization: Token`,
+  session tokens keep `Authorization: Bearer`."
+  [token auth-type]
+  (if (= :token auth-type)
+    #js {"Authorization" (str "Token " token)}
+    #js {"Authorization" (str "Bearer " token)}))
+
+(defn asset-headers
+  "Auth headers for `/assets/*`. Access tokens use `Authorization: Token`;
+  session tokens use Cookie, not Bearer: those endpoints redirect to a
+  presigned S3/minio URL, and a Bearer header makes S3 400 (\"multiple
+  authentication types\")."
+  [token auth-type]
+  (if (= :token auth-type)
+    (js/Object.assign #js {"X-Shared-Key" (str "exporter " cf/management-key)}
+                      (auth-headers token auth-type))
+    #js {"X-Shared-Key" (str "exporter " cf/management-key)
+         "Cookie"       (str "auth-token=" token)}))
 
 (defn- rpc-uri
   []
@@ -45,11 +64,10 @@
       (str)))
 
 (defn- fetch-profile-id
-  [token]
+  [token auth-type]
   (let [uri     (rpc-uri)
-        headers #js {"Content-Type" "application/transit+json"
-                     "X-Shared-Key" (str "exporter " cf/management-key)
-                     "Cookie"       (str "auth-token=" token)}]
+        headers (js/Object.assign #js {"Content-Type" "application/transit+json"}
+                                  (asset-headers token auth-type))]
     (->> (p/do (http/fetch uri #js {:method "POST" :headers headers :body (t/encode-str {})}))
          (p/mcat (fn [^js resp]
                    (if (= 200 (.-status resp))
@@ -58,23 +76,46 @@
          (p/fmap (fn [body]
                    (some-> body t/decode-str :id)))
          (p/merr (fn [cause]
-                   (l/warn :hint "unable to resolve session profile" :uri uri :cause cause)
+                   (l/warn :hint "unable to resolve auth profile" :uri uri :cause cause)
                    (p/resolved nil))))))
+
+(defn- valid-profile-id
+  [profile-id]
+  (when (and profile-id (not= uuid/zero profile-id))
+    profile-id))
+
+(defn- fetch-auth
+  [token]
+  (->> (fetch-profile-id token :token)
+       (p/mcat (fn [profile-id]
+                 (if-let [profile-id (valid-profile-id profile-id)]
+                   (p/resolved {:profile-id profile-id :type :token})
+                   (->> (fetch-profile-id token :session)
+                        (p/fmap (fn [profile-id]
+                                  (when-let [profile-id (valid-profile-id profile-id)]
+                                    {:profile-id profile-id
+                                     :type :session})))))))))
+
+(defn resolve-auth
+  "Promise of `{:profile-id uuid :type :token|:session}` for a valid access or
+  session token, or nil for an anonymous or absent session."
+  [token]
+  (if (nil? token)
+    (p/resolved nil)
+    (let [{:keys [auth expires-at]} (get @cache token)]
+      (if (and expires-at (> expires-at (js/Date.now)))
+        (p/resolved auth)
+        (->> (fetch-auth token)
+             (p/fmap (fn [auth]
+                       (swap! cache put-in-cache token auth (js/Date.now))
+                       auth)))))))
 
 (defn resolve-profile-id
   "Promise of the authenticated profile id, or nil for an anonymous or absent
   session."
   [token]
-  (if (nil? token)
-    (p/resolved nil)
-    (let [{:keys [profile-id expires-at]} (get @cache token)]
-      (if (and expires-at (> expires-at (js/Date.now)))
-        (p/resolved profile-id)
-        (->> (fetch-profile-id token)
-             (p/fmap (fn [profile-id]
-                       (let [profile-id (when (and profile-id (not= uuid/zero profile-id)) profile-id)]
-                         (swap! cache put-in-cache token profile-id (js/Date.now))
-                         profile-id))))))))
+  (->> (resolve-auth token)
+       (p/fmap :profile-id)))
 
 (defn require-profile-id
   "Like `resolve-profile-id`, but rejects anonymous callers."

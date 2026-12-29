@@ -473,7 +473,8 @@
                    ;; Verify that ::actoken/profile-id is set
                    req)
                  th/*system*)
-        result  (handler request)]
+        result  (with-redefs [cf/flags #{:access-tokens}]
+                  (handler request))]
 
     ;; Verify the access token auth set the profile-id
     (t/is (= (:id profile) (::actoken/profile-id result)))))
@@ -518,7 +519,8 @@
       (let [request  {::http/auth-data {:type :token
                                         :token (:token atoken)
                                         :claims {:tid (:id atoken)}}}
-            result   (with-session request)]
+            result   (with-redefs [cf/flags #{:access-tokens}]
+                       (with-session request))]
         (t/is (= (:id profile) (::actoken/profile-id result)))))
 
     (t/testing "no auth sets neither profile-id"

@@ -381,6 +381,7 @@
           'app.rpc.commands.files-thumbnails
           'app.rpc.commands.ldap
           'app.rpc.commands.management
+          'app.rpc.commands.mcp
           'app.rpc.commands.media
           'app.rpc.commands.nitrate
           'app.rpc.commands.plugins
@@ -486,7 +487,8 @@
    ["/management"
     ["/methods/:method-name"
      {:middleware [[mw/shared-key-auth shared-keys]
-                   [session/authz cfg]]
+                   [session/authz cfg]
+                   [actoken/authz cfg]]
       :handler (make-rpc-handler management-methods)}]
 
     (doc/routes :methods management-methods

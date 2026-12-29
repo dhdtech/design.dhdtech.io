@@ -10,6 +10,7 @@
    [app.common.data :as d]
    [app.common.logging :as l]
    [app.common.spec :as us]
+   [app.handlers.capture :as capture.handlers]
    [app.handlers.export :as export]
    [app.util.transit :as t]
    [clojure.spec.alpha :as s]
@@ -83,6 +84,11 @@
             (assoc :response/status 500)
             (assoc :response/body (t/encode (d/without-nils data)))
             (assoc :response/headers {"content-type" "application/transit+json"}))))))
+
+(defn capture
+  "Route handler for `POST /api/export/capture`."
+  [exchange]
+  (capture.handlers/capture-handler exchange))
 
 (defn handler
   "The original `POST /api/export` entry point, and the one the browser backend

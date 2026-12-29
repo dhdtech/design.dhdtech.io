@@ -207,8 +207,17 @@ services:
   penpot-mcp:
     image: "penpotapp/mcp:${PENPOT_VERSION:-2.18}"
     restart: always
+    depends_on:
+      - penpot-backend
+      - penpot-exporter
     networks:
       - penpot
+
+    environment:
+      # Don't touch them; these use an internal docker network to
+      # communicate with the backend and exporter.
+      PENPOT_API_URI: http://penpot-backend:6060
+      PENPOT_EXPORTER_URI: http://penpot-exporter:6061
 
   penpot-exporter:
     image: "penpotapp/exporter:${PENPOT_VERSION:-2.18}"

@@ -55,6 +55,7 @@ opencode.json
 /common/coverage
 /common/target
 /common/.shadow-cljs
+/common/.cljs_node_repl/
 /docker/images/bundle*
 /exporter/target
 /exporter/.shadow-cljs

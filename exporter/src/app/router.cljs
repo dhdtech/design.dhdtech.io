@@ -12,6 +12,7 @@
   on the remainder after that prefix."
   (:require
    [app.common.exceptions :as ex]
+   [app.handlers :as handlers]
    [app.handlers.jobs :as jobs.handlers]
    [cuerdas.core :as str]))
 
@@ -44,6 +45,9 @@
 
         (and (= "post" method) (= "/jobs" path))
         (jobs.handlers/create exchange)
+
+        (and (= "post" method) (= "/capture" path))
+        (handlers/capture exchange)
 
         (and (= "get" method) (str/starts-with? path "/jobs/"))
         (if-let [id (job-id path "/jobs/")]

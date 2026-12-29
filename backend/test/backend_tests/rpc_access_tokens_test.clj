@@ -207,20 +207,20 @@
           (t/is (not (contains? all-ids (:id second-mcp))))
           (t/is (contains? all-ids (:id third-mcp))))))))
 
-(t/deftest mcp-tokens-cannot-be-used-as-access-tokens
+(t/deftest mcp-tokens-use-distinct-issuer-claim
   (let [prof (th/create-profile* 1 {:is-active true})
         cfg  th/*system*]
 
-    (t/testing "MCP tokens use different issuer claim"
+    (t/testing "MCP tokens use mcp issuer claim"
       (let [{:keys [result]} (th/command! {::th/type :create-access-token
                                            ::rpc/profile-id (:id prof)
                                            :type "mcp"
                                            :name "mcp token"})
             mcp-token (:token result)
-
-            ;; Try to decode as access token (should fail)
-            decoded (actoken/decode-token cfg mcp-token)]
-        (t/is (nil? decoded))))
+            decoded   (actoken/decode-token cfg mcp-token)]
+        (t/is (some? decoded))
+        (t/is (= "urn:penpot:mcp-token" (:iss decoded)))
+        (t/is (= (:id prof) (:uid decoded)))))
 
     (t/testing "Regular access tokens use access-token issuer claim"
       (let [{:keys [result]} (th/command! {::th/type :create-access-token
@@ -231,4 +231,5 @@
             ;; Should decode successfully
             decoded (actoken/decode-token cfg access-token)]
         (t/is (some? decoded))
+        (t/is (= "access-token" (:iss decoded)))
         (t/is (= (:id prof) (:uid decoded)))))))

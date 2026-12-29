@@ -22,6 +22,108 @@ import { ReadTaigaIssueTool } from "./tools/ReadTaigaIssueTool";
 import { NreplClient } from "./NreplClient";
 import { ReplServer } from "./ReplServer";
 import { ApiDocs } from "./ApiDocs";
+import { PenpotApiClient } from "./PenpotApiClient";
+import {
+    CreateTeamTool,
+    DeleteInvitationTool,
+    DeleteTeamTool,
+    InviteMembersTool,
+    ListInvitationsTool,
+    ListTeamMembersTool,
+    ListTeamsTool,
+    RemoveMemberTool,
+    UpdateMemberRoleTool,
+    UpdateTeamTool,
+} from "./tools/TeamTools";
+import {
+    CreateProjectTool,
+    DeleteProjectTool,
+    ListFilesTool,
+    ListProjectsTool,
+    PinProjectTool,
+    RenameProjectTool,
+} from "./tools/ProjectTools";
+import {
+    CreateFileTool,
+    DeleteFileTool,
+    DuplicateFileTool,
+    GetFileSummaryTool,
+    GetFileStatsTool,
+    GetFileTool,
+    ListDeletedFilesTool,
+    ListSharedFilesTool,
+    PermanentlyDeleteFilesTool,
+    RenameFileTool,
+    RestoreFilesTool,
+    SearchFilesTool,
+    SetFileSharedTool,
+} from "./tools/FileTools";
+import { CreateShareLinkTool, DeleteShareLinkTool } from "./tools/ShareTools";
+import {
+    CreateCommentThreadTool,
+    GetCommentsTool,
+    ReplyCommentTool,
+    ResolveCommentThreadTool,
+} from "./tools/CommentTools";
+import { GetDesignContextTool, GetMetadataTool, GetVariableDefsTool } from "./tools/DesignReadTools";
+import { GenerateCodeTool } from "./tools/CodegenTools";
+import { GetScreenshotTool } from "./tools/ScreenshotTool";
+import { GenerateDesignFromUrlTool } from "./tools/DesignFromUiTool";
+import { UploadImageFromUrlTool, UploadImageTool } from "./tools/MediaTools";
+import {
+    AddImageTool,
+    AddLibraryColorTool,
+    AddLibraryTypographyTool,
+    AddTokenSetTool,
+    AddTokenThemeTool,
+    AddTokenTool,
+    ApplyDesignOpsTool,
+    ApplyTokenTool,
+    CloneShapeTool,
+    CreateBoardTool,
+    CreateComponentTool,
+    CreateEllipseTool,
+    CreateGroupTool,
+    CreatePageTool,
+    CreatePathTool,
+    CreateRectangleTool,
+    CreateShapeFromSvgTool,
+    CreateTextTool,
+    DeleteComponentTool,
+    DeletePageTool,
+    DeleteShapesTool,
+    DetachComponentTool,
+    InstantiateComponentTool,
+    RemoveLayoutTool,
+    RenamePageTool,
+    ReorderPageTool,
+    ReorderShapeTool,
+    ReparentShapeTool,
+    SetChildLayoutTool,
+    SetGridCellTool,
+    SetImageFillTool,
+    SetLayoutTool,
+    UngroupTool,
+    UpdateShapesTool,
+} from "./tools/DesignWriteTools";
+import {
+    CreateSnapshotTool,
+    DeleteSnapshotTool,
+    ListSnapshotsTool,
+    LockSnapshotTool,
+    RenameSnapshotTool,
+    RestoreSnapshotTool,
+    UnlockSnapshotTool,
+} from "./tools/SnapshotTools";
+import {
+    ConnectLibraryTool,
+    DisconnectLibraryTool,
+    GetLibraryUsageTool,
+    ListFileLibrariesTool,
+    ListLibraryReferencesTool,
+    ListRecentFilesTool,
+    ListTeamSharedFilesTool,
+} from "./tools/LibraryTools";
 
 /**
  * Session context for request-scoped data.
@@ -108,6 +210,7 @@ export class PenpotMcpServer {
     private readonly logger = createLogger("PenpotMcpServer");
     private readonly tools: ToolInfo[];
     public readonly configLoader: ConfigurationLoader;
+    public readonly penpotApiClient: PenpotApiClient;
     private app!: Express;
     private httpServer?: HttpServer;
     private readonly mcpHandler: McpHttpHandler;
@@ -155,6 +258,10 @@ export class PenpotMcpServer {
 
         this.configLoader = new ConfigurationLoader(process.cwd());
         this.apiDocs = new ApiDocs();
+        this.penpotApiClient = new PenpotApiClient(
+            process.env.PENPOT_API_URI ?? "http://localhost:6060",
+            process.env.PENPOT_EXPORTER_URI ?? "http://localhost:6061"
+        );
 
         // prepare instructions
         let instructions = this.configLoader.getInitialInstructions();
@@ -257,6 +364,97 @@ export class PenpotMcpServer {
             new HighLevelOverviewTool(this),
             new PenpotApiInfoTool(this, this.apiDocs),
             new ExportShapeTool(this),
+            new ListTeamsTool(this),
+            new CreateTeamTool(this),
+            new UpdateTeamTool(this),
+            new DeleteTeamTool(this),
+            new ListTeamMembersTool(this),
+            new UpdateMemberRoleTool(this),
+            new RemoveMemberTool(this),
+            new InviteMembersTool(this),
+            new ListInvitationsTool(this),
+            new DeleteInvitationTool(this),
+            new ListProjectsTool(this),
+            new ListFilesTool(this),
+            new CreateProjectTool(this),
+            new RenameProjectTool(this),
+            new DeleteProjectTool(this),
+            new PinProjectTool(this),
+            new GetFileTool(this),
+            new CreateFileTool(this),
+            new RenameFileTool(this),
+            new DeleteFileTool(this),
+            new DuplicateFileTool(this),
+            new SearchFilesTool(this),
+            new SetFileSharedTool(this),
+            new GetFileSummaryTool(this),
+            new GetFileStatsTool(this),
+            new ListSharedFilesTool(this),
+            new ListDeletedFilesTool(this),
+            new RestoreFilesTool(this),
+            new PermanentlyDeleteFilesTool(this),
+            new CreateShareLinkTool(this),
+            new DeleteShareLinkTool(this),
+            new GetCommentsTool(this),
+            new CreateCommentThreadTool(this),
+            new ReplyCommentTool(this),
+            new ResolveCommentThreadTool(this),
+            new GetMetadataTool(this),
+            new GetDesignContextTool(this),
+            new GetVariableDefsTool(this),
+            new GenerateCodeTool(this),
+            new GetScreenshotTool(this),
+            new GenerateDesignFromUrlTool(this),
+            new UploadImageFromUrlTool(this),
+            new UploadImageTool(this),
+            new CreatePageTool(this),
+            new RenamePageTool(this),
+            new DeletePageTool(this),
+            new ReorderPageTool(this),
+            new CreateBoardTool(this),
+            new CreateRectangleTool(this),
+            new CreateEllipseTool(this),
+            new CreateTextTool(this),
+            new CreatePathTool(this),
+            new UpdateShapesTool(this),
+            new DeleteShapesTool(this),
+            new ReparentShapeTool(this),
+            new ReorderShapeTool(this),
+            new SetLayoutTool(this),
+            new RemoveLayoutTool(this),
+            new SetChildLayoutTool(this),
+            new SetGridCellTool(this),
+            new CreateGroupTool(this),
+            new UngroupTool(this),
+            new CloneShapeTool(this),
+            new CreateShapeFromSvgTool(this),
+            new CreateComponentTool(this),
+            new InstantiateComponentTool(this),
+            new DetachComponentTool(this),
+            new DeleteComponentTool(this),
+            new AddLibraryColorTool(this),
+            new AddLibraryTypographyTool(this),
+            new AddTokenSetTool(this),
+            new AddTokenTool(this),
+            new AddTokenThemeTool(this),
+            new ApplyTokenTool(this),
+            new AddImageTool(this),
+            new SetImageFillTool(this),
+            new ApplyDesignOpsTool(this),
+            new ListSnapshotsTool(this),
+            new CreateSnapshotTool(this),
+            new RestoreSnapshotTool(this),
+            new RenameSnapshotTool(this),
+            new DeleteSnapshotTool(this),
+            new LockSnapshotTool(this),
+            new UnlockSnapshotTool(this),
+            new ListFileLibrariesTool(this),
+            new GetLibraryUsageTool(this),
+            new ListLibraryReferencesTool(this),
+            new ConnectLibraryTool(this),
+            new DisconnectLibraryTool(this),
+            new ListTeamSharedFilesTool(this),
+            new ListRecentFilesTool(this),
         ];
         if (this.isFileSystemAccessEnabled()) {
             toolInstances.push(new ImportImageTool(this));

@@ -12,6 +12,7 @@
    ["node:fs/promises" :as fsp]
    ["node:path" :as path]
    ["undici" :as http]
+   [app.auth :as auth]
    [app.common.exceptions :as ex]
    [app.common.transit :as t]
    [app.common.uri :as u]
@@ -66,33 +67,38 @@
 
 (defn upload-resource
   [auth-token resource]
-  (->> (fsp/readFile (:path resource))
-       (p/fmap (fn [buffer]
-                 (new js/Blob #js [buffer] #js {:type (:mtype resource)})))
-       (p/mcat (fn [blob]
-                 (let [fdata  (new http/FormData)
-                       agent  (new http/Agent #js {:connect #js {:rejectUnauthorized false}})
-                       headers #js {"X-Shared-Key" (str "exporter " cf/management-key)
-                                    "Authorization" (str "Bearer " auth-token)}
+  (->> (auth/resolve-auth auth-token)
+       (p/fmap (fn [resolved] (or (:type resolved) :session)))
+       (p/mcat
+        (fn [auth-type]
+          (->> (fsp/readFile (:path resource))
+               (p/fmap (fn [buffer]
+                         (new js/Blob #js [buffer] #js {:type (:mtype resource)})))
+               (p/mcat (fn [blob]
+                         (let [fdata   (new http/FormData)
+                               agent   (new http/Agent #js {:connect #js {:rejectUnauthorized false}})
+                               headers (js/Object.assign
+                                        #js {"X-Shared-Key" (str "exporter " cf/management-key)}
+                                        (auth/auth-headers auth-token auth-type))
 
-                       request #js {:headers headers
-                                    :method "POST"
-                                    :body fdata
-                                    :dispatcher agent}
-                       uri     (-> (cf/get-internal-uri)
-                                   (u/ensure-path-slash)
-                                   (u/join "api/management/methods/upload-tempfile")
-                                   (str))]
+                               request #js {:headers headers
+                                            :method "POST"
+                                            :body fdata
+                                            :dispatcher agent}
+                               uri     (-> (cf/get-internal-uri)
+                                           (u/ensure-path-slash)
+                                           (u/join "api/management/methods/upload-tempfile")
+                                           (str))]
 
-                   (.append fdata "content" blob (:filename resource))
-                   (http/fetch uri request))))
+                           (.append fdata "content" blob (:filename resource))
+                           (http/fetch uri request))))
 
-       (p/mcat (fn [response]
-                 (if (not= (.-status response) 200)
-                   (ex/raise :type :internal
-                             :code :unable-to-upload-resource
-                             :response-status (.-status response))
-                   (.text response))))
+               (p/mcat (fn [response]
+                         (if (not= (.-status response) 200)
+                           (ex/raise :type :internal
+                                     :code :unable-to-upload-resource
+                                     :response-status (.-status response))
+                           (.text response)))))))
        (p/fmap t/decode-str)
        (p/fmap (fn [result]
                  (merge resource (dissoc result :id))))))

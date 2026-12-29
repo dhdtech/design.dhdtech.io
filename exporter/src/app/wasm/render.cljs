@@ -23,6 +23,7 @@
   (:require
    ["node:fs" :as fs]
    ["undici" :as http]
+   [app.auth :as auth]
    [app.common.data :as d]
    [app.common.exceptions :as ex]
    [app.common.fonts :as cfnt]
@@ -113,28 +114,20 @@
       (error-detail cause)))
 
 (defn- rpc-headers
-  "Auth headers for backend RPC calls (management key + bearer)."
-  [token]
-  #js {"Content-Type"  "application/transit+json"
-       "X-Shared-Key"  (str "exporter " cf/management-key)
-       "Authorization" (str "Bearer " token)})
-
-(defn- asset-headers
-  "Auth headers for `/assets/*`. Cookie, not Bearer: those endpoints redirect to
-  a presigned S3/minio URL, and a Bearer header makes S3 400 (\"multiple
-  authentication types\")."
-  [token]
-  #js {"X-Shared-Key" (str "exporter " cf/management-key)
-       "Cookie"       (str "auth-token=" token)})
+  "Auth headers for backend RPC calls (management key + token auth)."
+  [token auth-type]
+  (js/Object.assign #js {"Content-Type" "application/transit+json"
+                         "X-Shared-Key" (str "exporter " cf/management-key)}
+                    (auth/auth-headers token auth-type)))
 
 ;; --- shape bundle fetch (backend RPC)
 
 (defn- fetch-objects
   "Fetches the exported roots and their children from the backend via the
   `get-page` RPC (`:object-id`, as the browser render path does), using the
-  same auth the exporter uses elsewhere (management key + bearer)."
-  [{:keys [file-id page-id share-id token objects]}]
-  (let [headers (rpc-headers token)
+  same auth the exporter uses elsewhere (management key + token auth)."
+  [{:keys [file-id page-id share-id token auth-type objects]}]
+  (let [headers (rpc-headers token auth-type)
         root-ids (into #{} (map :id) objects)
         body    (t/encode-str (cond-> {:file-id file-id
                                        :page-id page-id}
@@ -172,8 +165,8 @@
 (defn- fetch-font-variants
   "Team (custom) font variants for the file, or nil — a failure here degrades
   to fallback fonts, it does not fail the export."
-  [{:keys [file-id share-id token]}]
-  (let [headers (rpc-headers token)
+  [{:keys [file-id share-id token auth-type]}]
+  (let [headers (rpc-headers token auth-type)
         body    (t/encode-str (cond-> {:file-id file-id}
                                 share-id (assoc :share-id share-id)))
         uri     (internal-uri "api/rpc/command/get-font-variants")]
@@ -217,9 +210,9 @@
                    buf)))))
 
 (defn- fetch-asset-bytes
-  [asset-id {:keys [token]}]
+  [asset-id {:keys [token auth-type]}]
   (fetch-ttf-bytes (internal-uri (str "assets/by-id/" asset-id))
-                   #js {:method "GET" :headers (asset-headers token)}))
+                   #js {:method "GET" :headers (auth/asset-headers token auth-type)}))
 
 (defn- fetch-gfont-bytes
   [ttf-url]
@@ -346,8 +339,8 @@
 
 (defn- fetch-file-media-bytes
   "Downloads an image fill's encoded bytes by file-media id."
-  [media-id {:keys [token]}]
-  (let [headers (asset-headers token)
+  [media-id {:keys [token auth-type]}]
+  (let [headers (auth/asset-headers token auth-type)
         uri     (internal-uri (str "assets/by-file-media-id/" media-id))]
     (->> (fetch! uri #js {:method "GET" :headers headers})
          (p/mcat (fn [^js resp]
@@ -440,51 +433,56 @@
          :objects (count objects)
          :file-id (str (:file-id params))
          :page-id (str (:page-id params)))
-  (->> (ensure-module!)
-       (p/mcat (fn [_] (fetch-objects params)))
-       (p/mcat (fn [scene]
-                 (l/dbg :hint "wasm render: scene fetched" :shapes (count scene))
-                 (serialize/serialize-scene! scene)
-                 (l/dbg :hint "wasm render: scene serialized")
-                 ;; So fonts from a previous request don't leak into this one.
-                 (wasm/clear-fonts!)
-                 (->> (p/all [(fetch-font-variants params)
-                              (provision-images! scene params)
-                              (provision-fallback-fonts! scene)])
-                      (p/mcat
-                       (fn [[variants _]]
-                         (let [variants     (or variants [])
-                               resolve-font (make-resolve-font variants params)
-                               font-url     (make-font-url variants)]
-                           ;; Before rendering, so the relayout below sees real
-                           ;; font metrics. Deduped across objects: shapes
-                           ;; sharing one family download its TTF once.
-                           (wasm/provision-fonts! (map :id objects) resolve-font
-                                                  :font-url font-url))))
-                      (p/mcat
-                       (fn [_]
-                         (relayout-text! scene)
-                         (p/run
-                          (fn [{:keys [id] :as object}]
-                            (check-cancelled! params)
-                            (let [bytes (render-object-bytes type id scale)
-                                  path  (sh/tempfile :prefix "penpot.tmp.wasm."
-                                                     :suffix (mime/get-extension type))]
-                              (l/dbg :hint "wasm render: object rendered"
-                                     :object-id (str id) :bytes (.-length bytes))
-                              (fs/writeFileSync path bytes)
-                              ;; `on-object` returns a plain value (zip append) or
-                              ;; a promise (single export's file move); `p/do`
-                              ;; normalizes both to a thenable.
-                              (p/do (on-object (assoc object :path path)))))
-                          objects))))))
-       (p/fmap (fn [result]
-                 ;; After the request, never mid-render, so an image can't
-                 ;; disappear under a running export.
-                 (let [evicted (wasm/evict-images! (cf/get :wasm-worker-image-cache-size wasm/image-cache-size))]
-                   (when (pos? evicted)
-                     (l/info :hint "wasm render: evicted cached images" :count evicted)))
-                 result))
+  (->> (auth/resolve-auth (:token params))
+       (p/fmap (fn [resolved]
+                 (assoc params :auth-type (or (:type resolved) :session))))
+       (p/mcat
+        (fn [params]
+          (->> (ensure-module!)
+               (p/mcat (fn [_] (fetch-objects params)))
+               (p/mcat (fn [scene]
+                         (l/dbg :hint "wasm render: scene fetched" :shapes (count scene))
+                         (serialize/serialize-scene! scene)
+                         (l/dbg :hint "wasm render: scene serialized")
+                         ;; So fonts from a previous request don't leak into this one.
+                         (wasm/clear-fonts!)
+                         (->> (p/all [(fetch-font-variants params)
+                                      (provision-images! scene params)
+                                      (provision-fallback-fonts! scene)])
+                              (p/mcat
+                               (fn [[variants _]]
+                                 (let [variants     (or variants [])
+                                       resolve-font (make-resolve-font variants params)
+                                       font-url     (make-font-url variants)]
+                                   ;; Before rendering, so the relayout below sees real
+                                   ;; font metrics. Deduped across objects: shapes
+                                   ;; sharing one family download its TTF once.
+                                   (wasm/provision-fonts! (map :id objects) resolve-font
+                                                          :font-url font-url))))
+                              (p/mcat
+                               (fn [_]
+                                 (relayout-text! scene)
+                                 (p/run
+                                  (fn [{:keys [id] :as object}]
+                                    (check-cancelled! params)
+                                    (let [bytes (render-object-bytes type id scale)
+                                          path  (sh/tempfile :prefix "penpot.tmp.wasm."
+                                                             :suffix (mime/get-extension type))]
+                                      (l/dbg :hint "wasm render: object rendered"
+                                             :object-id (str id) :bytes (.-length bytes))
+                                      (fs/writeFileSync path bytes)
+                                      ;; `on-object` returns a plain value (zip append) or
+                                      ;; a promise (single export's file move); `p/do`
+                                      ;; normalizes both to a thenable.
+                                      (p/do (on-object (assoc object :path path)))))
+                                  objects))))))
+               (p/fmap (fn [result]
+                         ;; After the request, never mid-render, so an image can't
+                         ;; disappear under a running export.
+                         (let [evicted (wasm/evict-images! (cf/get :wasm-worker-image-cache-size wasm/image-cache-size))]
+                           (when (pos? evicted)
+                             (l/info :hint "wasm render: evicted cached images" :count evicted)))
+                         result)))))
        (p/merr (fn [cause]
                  (l/error :hint "wasm render: failed"
                           :detail (explain cause)

@@ -27,6 +27,14 @@ executing code that leverages the Penpot Plugin API.
 The LLM is free to write and execute arbitrary code snippets
 within the Penpot Plugin environment to accomplish its tasks.
 
+The server also exposes **server-side tools** that call the Penpot backend
+RPC and exporter directly with the user's MCP access token, with no open
+editor tab or connected plugin. They cover teams, projects, files, share
+links, comments, snapshots, libraries, tokens, media, design reads and
+writes, screenshots, code generation and live page capture. See
+[Server Configuration](#server-configuration) for the backend and exporter
+URIs and the `enable-mcp` requirement.
+
 ![Architecture](resources/architecture.png)
 
 This repository thus contains not only the MCP server implementation itself
@@ -300,6 +308,13 @@ The Penpot MCP server can be configured using environment variables.
 | `PENPOT_MCP_TOOL_TIMEOUT_S`                      | Timeout, in seconds, for tool calls dispatched to the Penpot plugin                                                                                                                                                                                                         | `120`          |
 | `PENPOT_MCP_EXPORT_SHAPE_MAX_PARALLEL_REQUESTS`  | Maximum number of parallel export shape requests (multi-user mode only).                                                                                                                                                                                                    | `0` (no limit) |
 | `PENPOT_MCP_REDIS_URI`                           | Redis connection URI (e.g. `redis://host:6379`) enabling multi-instance horizontal scaling via Redis pub/sub task routing (multi-user mode only). When unset, the server runs in single-instance mode, requiring the plugin and MCP client to connect to the same instance. | (unset)        |
+| `PENPOT_API_URI`                                 | Base URI of the Penpot backend used by server-side tools                                                                                                                                                                                                                    | `http://localhost:6060` |
+| `PENPOT_EXPORTER_URI`                            | Base URI of the Penpot exporter used by server-side tools                                                                                                                                                                                                                   | `http://localhost:6061` |
+
+> [!NOTE]
+> Server-side tools call the Penpot backend and exporter directly and require the backend's `enable-mcp` flag.
+> They always authenticate with the MCP access token from **Settings → Integrations**, in every mode,
+> passed on the server URL as `?userToken=<MCP token>` (e.g. `http://localhost:4401/mcp?userToken=<token>`).
 
 ### Logging Configuration
 

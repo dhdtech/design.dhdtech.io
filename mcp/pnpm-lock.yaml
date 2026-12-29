@@ -245,6 +245,9 @@ importers:
       sharp:
         specifier: ^0.35.5
         version: 0.35.5(@types/node@26.6.3)
+      transit-js:
+        specifier: ^0.8.874
+        version: 0.8.874
       ws:
         specifier: ^8.22.0
         version: 8.22.0
@@ -267,6 +270,9 @@ importers:
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+      '@types/transit-js':
+        specifier: ^0.8.3
+        version: 0.8.3
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
@@ -821,6 +827,9 @@ packages:
 
   '@types/serve-static@2.2.0':
     resolution: {integrity: sha512-8mam4H1NHLtu7nmtalF7eyBH14QyOASmcxHhSfEoRyr0nP/YdoesEtU+uSRvMe96TW/HPTtkoKqQLl53N7UXMQ==}
+
+  '@types/transit-js@0.8.3':
+    resolution: {integrity: sha512-6Q9DbQDNK80U42rj0fADpBt7FJ/lEt/xzFHDcyjYMjgac18CKwZvUXwDMliMYSUxkO8N3qR5Rqlvgx8DZnPuuA==}
 
   '@types/validator@13.15.10':
     resolution: {integrity: sha512-T8L6i7wCuyoK8A/ZeLYt1+q0ty3Zb9+qbSSvrIVitzT3YjZqkTZ40IbRsPanlB4h1QB3JVL1SYCdR6ngtFYcuA==}
@@ -1474,6 +1483,10 @@ packages:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
     engines: {node: '>=0.6'}
 
+  transit-js@0.8.874:
+    resolution: {integrity: sha512-IDJJGKRzUbJHmN0P15HBBa05nbKor3r2MmG6aSt0UxXIlJZZKcddTk67/U7WyAeW9Hv/VYI02IqLzolsC4sbPA==}
+    engines: {node: '>= 0.10.0'}
+
   tree-kill@1.2.2:
     resolution: {integrity: sha512-L0Orpi8qGpRG//Nd+H90vFB+3iHnue1zSSGmNOOCh1GLJ7rUKVwV2HvijphGQS2UmhUZewS9VgvxYIdgr+fG1A==}
     hasBin: true
@@ -1989,6 +2002,8 @@ snapshots:
     dependencies:
       '@types/http-errors': 2.0.5
       '@types/node': 26.6.3
+
+  '@types/transit-js@0.8.3': {}
 
   '@types/validator@13.15.10': {}
 
@@ -2678,6 +2693,8 @@ snapshots:
       picomatch: 4.0.7
 
   toidentifier@1.0.1: {}
+
+  transit-js@0.8.874: {}
 
   tree-kill@1.2.2: {}
 

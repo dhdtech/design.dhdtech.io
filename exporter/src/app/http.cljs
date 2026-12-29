@@ -120,10 +120,19 @@
     (-> (p/do (handler exchange))
         (p/catch (fn [cause] (on-error cause exchange))))))
 
+(def ^:private token-authorization-rx #"(?i)^Token\s+(.+)$")
+
+(defn- find-auth-token
+  [{:keys [:request/cookies :request/headers]} cookie-name]
+  (or (some-> (get headers "authorization")
+              (re-matches token-authorization-rx)
+              second)
+      (.get ^js cookies cookie-name)))
+
 (defn- wrap-auth
   [handler cookie-name]
-  (fn [{:keys [:request/cookies] :as exchange}]
-    (let [token (.get ^js cookies cookie-name)]
+  (fn [exchange]
+    (let [token (find-auth-token exchange cookie-name)]
       (handler (cond-> exchange token (assoc :request/auth-token token))))))
 
 (defn- wrap-health

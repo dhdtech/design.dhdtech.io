@@ -52,6 +52,7 @@
 (declare update-file-data!)
 (declare persist-file!)
 (declare get-file)
+(declare apply-changes!)
 
 ;; --- SCHEMA
 
@@ -293,6 +294,49 @@
   "Get not-decoded file, only decodes the features set."
   [cfg id]
   (bfc/get-file cfg id :decode? false :lock-for-share? true))
+
+(defn apply-changes!
+  "Apply a set of changes to a file inside the caller's transaction.
+
+  Performs the same permission check and file lock as `update-file`, and
+  additionally checks `expected-revn` when provided. Returns the new revn
+  after the changes are applied."
+  [{:keys [::db/conn] :as cfg}
+   {:keys [id profile-id changes features session-id expected-revn skip-validate]}]
+
+  (files/check-edition-permissions! conn profile-id id)
+  (db/xact-lock! conn id)
+
+  (let [file (get-file cfg id)]
+    (when (and (some? expected-revn)
+               (not= expected-revn (:revn file)))
+      (ex/raise :type :validation
+                :code :revn-conflict
+                :hint "The expected revision number does not match the stored version."
+                :context {:expected-revn expected-revn
+                          :stored-revn (:revn file)}))
+
+    (let [team       (teams/get-team conn
+                                     :profile-id profile-id
+                                     :team-id (:team-id file))
+          features   (or features (:features file))
+          session-id (or session-id (uuid/next))
+          revn       (:revn file)
+          cfg        (assoc cfg ::timestamp (or (::timestamp cfg) (ct/now)))]
+
+      (update-file* cfg
+                    {:id id
+                     :profile-id profile-id
+                     :revn revn
+                     :vern (:vern file)
+                     :file file
+                     :team team
+                     :features features
+                     :changes (vec changes)
+                     :session-id session-id
+                     :skip-validate skip-validate})
+
+      {:revn (inc revn)})))
 
 (defn persist-file!
   "Function responsible of persisting already encoded file. Should be

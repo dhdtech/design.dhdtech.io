@@ -1,5 +1,68 @@
 You have access to Penpot tools in order to interact with a Penpot design project directly.
-As a precondition, the user must connect the Penpot design project to the MCP server using the Penpot MCP Plugin.
+
+Penpot exposes two tool families:
+* Server-side tools call the Penpot backend directly with the user's token. They work with no open file and no connected plugin.
+* Plugin tools (such as `execute_code`, `export_shape` and `import_image`) run inside the connected Penpot editor and still need a connected plugin tab.
+
+# Server-side Tools
+
+Server-side tools address the file explicitly by `fileId` and work with no open file in the editor.
+
+Read-then-write flow:
+1. Call `get_metadata` (or `get_design_context`) to read the file's current `revn`, pages and node tree. Call `get_variable_defs` to inspect token names before applying them.
+2. Create pages and shapes with `create_page`, `create_board`, `create_rectangle`, `create_ellipse`, `create_text`, `create_path` or `create_shape_from_svg`, then edit with `update_shapes`, `delete_shapes`, `reparent_shape` or `reorder_shape`. Use `apply_design_ops` for a multi-op batch; it accepts every design op name exposed by the dedicated tools.
+3. Write tools return the new `revn` and the created ids. Pass the `revn` you last read as `expectedRevn` so a stale write is rejected; use the returned `revn` for the next write.
+
+Any op that creates an object accepts a `ref` label, and later ops in the same batch can use that label wherever an id is expected (for example as `parentId`). The result maps each `ref` to the created id.
+
+## Teams
+- `list_teams` returns the authenticated user's teams; `create_team`, `update_team` and `delete_team` create, rename and remove a team.
+- `list_team_members` returns team members with roles; `update_member_role` changes a role (`owner`, `admin`, `editor`, `viewer`), `remove_member` removes a member.
+- `invite_members` invites one or more emails with a role; `list_invitations` lists pending invitations; `delete_invitation` revokes one by email.
+
+## Projects and files
+- Dashboard projects: `list_projects` lists a team's projects, `create_project`, `rename_project`, `delete_project` and `pin_project` (pins or unpins for the user) manage them. `list_files` lists the files in a project.
+- Dashboard files: `get_file`, `create_file`, `rename_file`, `delete_file`, `duplicate_file` and `search_files` (by team and search term). `set_file_shared` marks a file as a shared library; `get_file_summary` and `get_file_stats` return library and aggregate stats.
+- Shared and deleted files: `list_shared_files` lists team shared library files, `list_deleted_files` lists files marked for deletion, `restore_files` restores them, and `permanently_delete_files` removes them for good. `list_team_shared_files` and `list_recent_files` list shared and recently opened team files.
+
+## Sharing and comments
+- `create_share_link` creates a public link exposing selected pages (`fileId`, `pageIds`, `whoComment`, `whoInspect`); `delete_share_link` removes one.
+- `get_comments` lists a file's comment threads; `create_comment_thread` creates a thread (`fileId`, `pageId`, `frameId`, `position` as `{ x, y }`, `content`); `reply_comment` adds a reply; `resolve_comment_thread` marks a thread resolved or unresolved.
+
+## Shared libraries
+- `list_file_libraries` lists the libraries linked to a file; `connect_library` and `disconnect_library` link or unlink a library file (`fileId`, `libraryId`).
+- `get_library_usage` reports where a library is used; `list_library_references` lists files containing references to a library.
+
+## Layouts
+- `set_layout` sets a `flex` or `grid` layout on a frame or board. Attributes use camelCase or kebab-case keys:
+  `set_layout { fileId, shapeId, layout: "flex", attrs: { dir: "row", rowGap: 8, columnGap: 8, padding: { top: 12, right: 12, bottom: 12, left: 12 }, alignItems: "center", justifyContent: "space-between" } }`.
+- Grid layouts accept `rows` and `columns` tracks (`"1fr"`, `"120px"`, `"50%"`, `"auto"` or a track map) and `set_grid_cell` positions a child with 1-based `row`/`column` plus optional `rowSpan`/`columnSpan`.
+- `set_child_layout` sets per-child properties such as `absolute`, `horizontalSizing`/`verticalSizing` (`"fix"`, `"auto"`, `"fill"`), `minWidth`/`maxWidth`/`minHeight`/`maxHeight`, `alignSelf` and `margin: { topMargin, rightMargin, bottomMargin, leftMargin }`.
+- `remove_layout` removes the layout system from a frame. Applying a layout reflows children on the backend.
+
+## Groups and components
+- `create_group` groups `shapeIds` into a new group; `ungroup` dissolves a group or frame; `clone_shape` duplicates a shape with optional `deltaX`/`deltaY`.
+- `create_component` turns shapes on a page into a local library component and returns its component id (`ref` refers to the component id). `instantiate_component` places an instance at `x`/`y` (optionally under `parentId`), `detach_component` breaks the instance link, and `delete_component` removes a component from the local library.
+
+## Libraries and tokens
+- `add_library_color` adds a color (`name`, `color`, optional `opacity`); `add_library_typography` adds a typography (`name`, `attrs` with font family, size, weight, line height and related keys).
+- `add_token_set` creates a token set, `add_token` adds a token to it (`setId`, `name`, `type`, `value`, optional `description`), `add_token_theme` creates a theme that activates token sets (`group`, `name`, `sets`).
+- `apply_token` applies an active token by name to a shape (`shapeId`, `tokenName`, optional `properties` such as `["fill"]`). Use refs in one batch to add a token set and then add tokens to it. A token only resolves when its set is active; use `apply_design_ops` with a `set-token-set-active` op (`{ op: "set-token-set-active", setId, active: true }`) when needed.
+
+## Media and snapshots
+- Upload media first (`upload_image` or `upload_image_from_url`), then use the returned media id with `add_image` to create an image shape (`pageId`, `x`, `y`, `width`, `height`, optional `parentId`, `keepAspectRatio`) or `set_image_fill` to fill an existing shape. `keepAspectRatio` defaults to true on the backend.
+- Before risky edits, call `create_snapshot` to save a labeled version; `list_snapshots` inspects saved versions, `restore_snapshot` rolls back to one, and `rename_snapshot`, `delete_snapshot`, `lock_snapshot` and `unlock_snapshot` manage them. Snapshots are independent of the file `revn`.
+
+## Export and code generation
+- `get_screenshot` exports a file, page or node as `png` or `svg` through the Penpot exporter (`fileId`, `pageId`, optional `nodeId`, `format`, `scale`). It needs a valid MCP token; a PNG returns an image block and an SVG returns SVG text.
+- `generate_code` generates `css`, `html` or `svg` source for a page or node (`fileId`, either `pageId` or `nodeId`, `format`, optional `includeChildren`). It returns the code and the file `revn`. Read the design first (`get_metadata` or `get_design_context`) to choose the anchor, and do not invent missing values.
+
+## Capturing a design from a web page
+- `generate_design_from_url` captures a live external http(s) page and places the screenshot as an image shape on a Penpot page: capture -> media upload -> `add-image`. Pass `url`, `fileId` and `pageId`, plus optional `name`, `x`, `y`, `width`, `height`, `viewportWidth`, `viewportHeight` and `fullPage`.
+- It returns the created `boardId`, `mediaId`, `revn`, `width` and `height`. Use the returned `revn` for the next edit. Non-http(s) URLs are rejected and the token must resolve to an authenticated user. The captured image is a static bitmap; build editable layers with the design write tools afterwards if needed.
+
+## Text sizing limitation
+Server-side text creation and updates do not measure glyphs or resolve fonts. The `width`/`height` you pass (or the existing bounds) are kept as given; `fontSize` changes do not resize the box automatically. Auto-width/auto-height measurement is a known gap and needs the connected plugin/editor or explicit dimensions.
 
 # Executing Code
 
