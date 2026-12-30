@@ -129,7 +129,7 @@ http {
 
         location /assets {
             proxy_set_header Host $proxy_host;
-            proxy_pass $penpot_backend_uri/assets;
+            proxy_pass $penpot_backend_uri$request_uri;
             recursive_error_pages on;
             proxy_intercept_errors on;
             error_page 301 302 307 = @handle_redirect;
@@ -160,7 +160,7 @@ http {
 
         location /api {
             proxy_set_header Host $proxy_host;
-            proxy_pass $penpot_backend_uri/api;
+            proxy_pass $penpot_backend_uri$request_uri;
             proxy_buffering off;
         }
 
