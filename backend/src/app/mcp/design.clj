@@ -74,7 +74,8 @@
     "add-library-color" "update-library-color" "delete-library-color"
     "add-library-typography" "update-library-typography" "delete-library-typography"
     "add-token-set" "add-token" "add-token-theme"
-    "set-token-set-active" "apply-token"})
+    "set-token-set-active" "apply-token"
+    "regenerate-text-position-data" "reparent-page-shapes"})
 
 (def ^:private schema:unknown-op
   [:and
@@ -282,6 +283,14 @@
     [:shape-id schema:page-id]
     [:token-name [:string {:min 1}]]
     [:properties {:optional true} [:vector [:or :keyword :string]]]]
+   [:map
+    [:op [:or [:= :regenerate-text-position-data]
+          [:= "regenerate-text-position-data"]]]
+    [:page-id schema:page-id]]
+   [:map
+    [:op [:or [:= :reparent-page-shapes] [:= "reparent-page-shapes"]]]
+    [:page-id schema:page-id]
+    [:parent-id schema:page-id]]
    ;; Open fallback so unknown ops reach the engine and raise :invalid-op.
    [:map
     [:op schema:unknown-op]]])
@@ -364,6 +373,214 @@
   (if (number? value)
     (str value)
     value))
+
+;; --- SERVER-SIDE TEXT POSITION DATA
+;;
+;; Penpot's canvas renderer paints text shapes from `:position-data`, a list
+;; of laid-out line rectangles. Texts created by the MCP API otherwise have
+;; content but no position data, so the viewer renders them as empty boxes
+;; until a frontend computes it. The helpers below lay out lines with measured
+;; advances so server-created texts are visible immediately everywhere.
+
+(def ^:private text-position-style-keys
+  [:font-family :font-size :font-weight :font-style :line-height
+   :letter-spacing :text-transform :text-decoration :text-align :fills])
+
+(defn- parse-text-number
+  [value default]
+  (cond
+    (number? value) (double value)
+    (string? value)
+    (or (try
+          (parse-double (str/replace (str/trim value) #"(?i)px$" ""))
+          (catch Exception _ nil))
+        default)
+    :else default))
+
+(defn- text-font-size
+  [style]
+  (max 1.0 (parse-text-number (:font-size style) 14.0)))
+
+(defn- text-bold?
+  [style]
+  (let [weight (:font-weight style)]
+    (or (= weight "bold")
+        (= weight "bolder")
+        (>= (parse-text-number weight 400.0) 600.0))))
+
+(defn- text-mono?
+  [style]
+  (boolean (re-find #"(?i)mono" (str (:font-family style)))))
+
+(defn- text-line-height
+  [style font-size]
+  (let [value (parse-text-number (:line-height style) 1.2)]
+    (if (> value 5.0)
+      value
+      (* font-size value))))
+
+(defn- text-letter-spacing
+  [style]
+  (parse-text-number (:letter-spacing style) 0.0))
+
+;; Advance widths (in 1/1000 em) for printable ASCII in the bundled
+;; Source Sans Pro faces, measured from the shipped TTF files.
+(def ^:private text-width-tables
+  {:regular
+   [202 289 425 497 497 824 609 249 303 303 418 497 249 311 249 350
+    497 497 497 497 497 497 497 497 497 497 249 249 497 497 497 425
+    847 544 588 571 615 527 494 617 652 263 480 579 486 727 647 664
+    576 664 581 534 536 645 515 786 513 476 539 303 350 303 497 500
+    542 512 555 456 555 496 292 504 544 246 247 495 255 829 547 542
+    555 550 347 419 338 544 467 718 446 467 425 303 241 303 497]
+   :semibold
+   [205 315 482 513 513 841 639 275 324 324 438 513 275 322 275 344
+    513 513 513 513 513 513 513 513 513 513 275 275 513 513 513 444
+    875 558 597 576 625 538 510 628 663 282 494 597 502 745 656 674
+    592 674 599 545 546 655 536 800 541 501 540 324 344 324 513 500
+    549 523 564 462 564 507 317 520 558 262 263 522 271 843 560 549
+    564 561 373 431 361 556 495 748 481 495 443 324 255 324 513]
+   :bold
+   [208 340 536 528 528 857 667 300 344 344 457 528 300 332 300 339
+    528 528 528 528 528 528 528 528 528 528 300 300 528 528 528 463
+    903 573 605 582 635 548 524 638 674 301 509 614 518 762 665 684
+    606 684 616 556 556 665 556 813 567 525 541 344 339 344 528 500
+    555 534 573 467 573 518 341 534 571 276 278 548 286 857 572 555
+    573 572 398 443 383 568 523 776 514 521 460 344 268 344 528]})
+
+(defn- text-char-width-em
+  [ch style]
+  (let [code (int ch)
+        table (get text-width-tables
+                   (let [weight (parse-text-number (:font-weight style) 400.0)]
+                     (cond
+                       (>= weight 650.0) :bold
+                       (>= weight 550.0) :semibold
+                       :else             :regular)))]
+    (if (and (>= code 32) (<= code 126))
+      (/ (double (nth table (- code 32))) 1000.0)
+      (cond
+        (= ch \space) 0.30
+        (or (= ch \i) (= ch \I) (= ch \l) (= ch \1)
+            (= ch \.) (= ch \,) (= ch \:) (= ch \;) (= ch \!)) 0.30
+        (or (= ch \m) (= ch \M) (= ch \w) (= ch \W)) 0.85
+        :else 0.52))))
+
+(defn- measure-text-width
+  [text style]
+  (let [font-size (text-font-size style)
+        spacing   (text-letter-spacing style)
+        measured  (if (= "uppercase" (:text-transform style))
+                    (str/upper-case text)
+                    text)
+        letters   (count measured)
+        em        (reduce + 0.0 (map #(text-char-width-em % style) measured))]
+    (max 1.0 (+ (* em font-size)
+                (* spacing (max 0 (dec letters)))))))
+
+(defn- wrap-text-lines
+  [text style max-width]
+  (if (or (str/blank? text)
+          (<= (measure-text-width text style) max-width))
+    [text]
+    (let [words (str/split (str/trim text) #"\s+")]
+      (loop [words words
+             line  ""
+             lines []]
+        (if-let [word (first words)]
+          (let [candidate (if (str/blank? line) word (str line " " word))]
+            (cond
+              (<= (measure-text-width candidate style) max-width)
+              (recur (rest words) candidate lines)
+
+              (str/blank? line)
+              (recur (rest words) "" (conj lines word))
+
+              :else
+              (recur (rest words) word (conj lines line))))
+          (if (str/blank? line) lines (conj lines line)))))))
+
+(defn- text-shape-paragraphs
+  [shape]
+  (let [content    (:content shape)
+        defaults   (merge (txt/get-default-text-attrs)
+                          (select-keys shape [:fills :font-family :font-size
+                                              :font-weight :font-style
+                                              :line-height :letter-spacing
+                                              :text-transform :text-decoration]))
+        paragraphs (filter txt/is-paragraph-node?
+                           (tree-seq map? :children content))]
+    (mapv (fn [paragraph]
+            (let [text-nodes (filter txt/is-text-node? (:children paragraph))
+                  text       (apply str (map :text text-nodes))
+                  style      (merge defaults
+                                    (select-keys paragraph text-position-style-keys)
+                                    (select-keys (first text-nodes)
+                                                 text-position-style-keys))]
+              {:text text :style style}))
+          paragraphs)))
+
+(defn- normalize-text-content-fonts
+  [content]
+  (walk/postwalk
+   (fn [node]
+     (if (and (map? node)
+              (or (= "paragraph" (:type node))
+                  (and (nil? (:type node)) (string? (:text node)))))
+       (assoc node
+              :font-id "sourcesanspro"
+              :font-family "sourcesanspro"
+              :font-variant-id "regular")
+       node))
+   content))
+
+(defn- compute-text-position-data
+  [shape]
+  (when (cfh/text-shape? shape)
+    (let [shape-x   (double (or (:x shape) 0))
+          shape-y   (double (or (:y shape) 0))
+          shape-w   (max 1.0 (double (or (:width shape) 1)))
+          paragraphs (text-shape-paragraphs shape)
+          [entries _]
+          (reduce
+           (fn [[entries line-index] {:keys [text style]}]
+             (let [font-size (text-font-size style)
+                   line-h    (text-line-height style font-size)
+                   fills     (or (not-empty (:fills style))
+                                 (not-empty (:fills shape))
+                                 (txt/get-default-text-fills))
+                   align     (:text-align style)
+                   lines     (if (str/blank? text)
+                               [""]
+                               (wrap-text-lines text style shape-w))]
+               (reduce
+                (fn [[entries index] line]
+                  (if (str/blank? line)
+                    [entries (inc index)]
+                    (let [line-w (min shape-w (max 1.0 (measure-text-width line style)))
+                          line-x (case align
+                                   "center" (+ shape-x (/ (- shape-w line-w) 2.0))
+                                   "right"  (+ shape-x (- shape-w line-w))
+                                   (+ shape-x 0.0))
+                          base-y (+ shape-y (* (inc index) line-h))
+                          entry  {:x line-x
+                                  :y base-y
+                                  :width line-w
+                                  :height line-h
+                                  :fills fills
+                                  :font-family "sourcesanspro"
+                                  :font-size (str font-size "px")
+                                  :font-weight (str (:font-weight style "400"))
+                                  :font-style (str (:font-style style "normal"))
+                                  :text-transform (str (:text-transform style "none"))
+                                  :text-decoration (str (:text-decoration style "none"))
+                                  :text line}]
+                      [(conj entries entry) (inc index)])))
+                [entries line-index]
+                lines)))
+           [[] 0]
+           paragraphs)]
+      (vec entries))))
 
 (defn- normalize-path-content
   [content]
@@ -905,9 +1122,11 @@
                      ;; default font-id/font-variant-id stay unchanged.
                      (some? (:font-weight op))
                      (assoc :font-weight (number->string (:font-weight op))))]
-        (-> shape
-            (update :content txt/change-text (:text op) styles)
-            (dissoc :position-data)))
+        (let [shape (-> shape
+                        (update :content txt/change-text (:text op) styles)
+                        (update :content normalize-text-content-fonts)
+                        (dissoc :position-data))]
+          (assoc shape :position-data (compute-text-position-data shape))))
       shape)))
 
 (defn- resolve-parent
@@ -1513,6 +1732,16 @@
                                       (dissoc shape :applied-tokens)))
                                   {:attrs #{:applied-tokens}}))
                                changes)
+                    changes  (if (cfh/text-shape? shape)
+                               (if-let [updated (get (cb/lookup-objects changes) shape-id)]
+                                 (cb/update-shapes
+                                  changes [shape-id]
+                                  (fn [shape]
+                                    (assoc shape :position-data
+                                           (compute-text-position-data shape)))
+                                  {:attrs #{:position-data}})
+                                 changes)
+                               changes)
                     state    (update-state-objects state page-id changes)]
                 (recur (inc idx)
                        (rest remaining)
@@ -1539,6 +1768,38 @@
                        changes
                        state
                        (conj results {:index idx :op op-name :id shape-id})))
+
+              :reparent-page-shapes
+              (let [page-id   (resolve-id refs (:page-id op) :page-id)
+                    page      (get-page! state page-id)
+                    changes   (mount-page changes page)
+                    objects   (get-in (meta changes)
+                                      [::cb/file-data :pages-index uuid/zero :objects])
+                    parent-id (resolve-id refs (:parent-id op) :parent-id)
+                    parent    (get-shape! objects parent-id)
+                    _         (when-not (cfh/frame-shape? parent)
+                                (raise-invalid-op!
+                                 "reparent-page-shapes parent must be a board/frame"))
+                    shape-ids (->> objects
+                                   (keep (fn [[id shape]]
+                                           (when (and (not= id parent-id)
+                                                      (= uuid/zero (:parent-id shape)))
+                                             id)))
+                                   vec)
+                    shapes    (mapv #(get objects %) shape-ids)
+                    _         (mark-affected! affected page-id objects parent-id)
+                    _         (doseq [shape-id shape-ids]
+                                (mark-affected! affected page-id objects shape-id))
+                    changes   (if (seq shapes)
+                                (cb/change-parent changes parent-id shapes nil)
+                                changes)
+                    state     (update-state-objects state page-id changes)]
+                (recur (inc idx)
+                       (rest remaining)
+                       changes
+                       state
+                       (conj results {:index idx :op op-name :id page-id
+                                      :reparented (count shapes)})))
 
               :reparent-shape
               (let [page-id   (resolve-id refs (:page-id op) :page-id)
@@ -2220,6 +2481,36 @@
                        changes
                        state
                        (conj results {:index idx :op op-name :id shape-id})))
+
+              :regenerate-text-position-data
+              (let [page-id    (resolve-id refs (:page-id op) :page-id)
+                    page       (get-page! state page-id)
+                    changes    (mount-page changes page)
+                    objects    (get-in (meta changes)
+                                       [::cb/file-data :pages-index uuid/zero :objects])
+                    text-ids   (->> objects
+                                    (keep (fn [[id shape]]
+                                            (when (cfh/text-shape? shape) id)))
+                                    vec)
+                    changes    (if (seq text-ids)
+                                 (cb/update-shapes
+                                  changes text-ids
+                                  (fn [shape]
+                                    (let [shape (if (some? (:content shape))
+                                                  (update shape :content
+                                                          normalize-text-content-fonts)
+                                                  shape)]
+                                      (assoc shape :position-data
+                                             (compute-text-position-data shape))))
+                                  {:attrs #{:position-data :content}})
+                                 changes)
+                    state      (update-state-objects state page-id changes)]
+                (recur (inc idx)
+                       (rest remaining)
+                       changes
+                       state
+                       (conj results {:index idx :op op-name :id page-id
+                                      :updated (count text-ids)})))
 
               (raise-invalid-op! (str "Unknown design op: " (pr-str (:op op)))))))
         (let [changes (reduce

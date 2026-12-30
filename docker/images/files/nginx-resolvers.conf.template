@@ -1,1 +1,7 @@
 resolver $PENPOT_INTERNAL_RESOLVER valid=10s;
+map $host $penpot_backend_uri {
+    default "$PENPOT_BACKEND_URI";
+}
+map $host $penpot_exporter_uri {
+    default "$PENPOT_EXPORTER_URI";
+}

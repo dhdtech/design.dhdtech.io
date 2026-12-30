@@ -78,6 +78,8 @@ const ALLOWED_DESIGN_OPS = [
     "add-token-theme",
     "set-token-set-active",
     "apply-token",
+    "regenerate-text-position-data",
+    "reparent-page-shapes",
 ] as const;
 
 const ALLOWED_DESIGN_OP_SET: ReadonlySet<string> = new Set(ALLOWED_DESIGN_OPS);

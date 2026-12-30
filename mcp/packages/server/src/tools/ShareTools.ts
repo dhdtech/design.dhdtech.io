@@ -54,7 +54,41 @@ export class CreateShareLinkTool extends PenpotApiTool<CreateShareLinkArgs> {
             whoComment: args.whoComment,
             whoInspect: args.whoInspect,
         });
+
+        const shareId =
+            result !== null && typeof result === "object" && "id" in result
+                ? (result as { id?: unknown }).id
+                : undefined;
+        const publicOrigin = this.publicOrigin();
+        const firstPageId = args.pageIds[0];
+
+        if (typeof shareId === "string" && publicOrigin && firstPageId) {
+            const params = new URLSearchParams({
+                screen: "viewer",
+                "file-id": args.fileId,
+                "share-id": shareId,
+                "page-id": firstPageId,
+                index: "0",
+            });
+            return this.jsonResponse({
+                ...(result as Record<string, unknown>),
+                viewerUrl: `${publicOrigin}/?${params.toString()}`,
+            });
+        }
+
         return this.jsonResponse(result);
+    }
+
+    private publicOrigin(): string {
+        const authUri = process.env.PENPOT_MCP_AUTH_URI;
+        if (!authUri) {
+            return "";
+        }
+        try {
+            return new URL(authUri).origin;
+        } catch {
+            return "";
+        }
     }
 }
 

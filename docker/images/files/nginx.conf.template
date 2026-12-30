@@ -129,7 +129,7 @@ http {
 
         location /assets {
             proxy_set_header Host $proxy_host;
-            proxy_pass $PENPOT_BACKEND_URI/assets;
+            proxy_pass $penpot_backend_uri/assets;
             recursive_error_pages on;
             proxy_intercept_errors on;
             error_page 301 302 307 = @handle_redirect;
@@ -145,22 +145,22 @@ http {
         }
 
         location = /link-preview {
-            proxy_pass $PENPOT_BACKEND_URI/link-preview$is_args$args;
+            proxy_pass $penpot_backend_uri/link-preview$is_args$args;
         }
 
         location /api/export {
             proxy_set_header Host $proxy_host;
-            proxy_pass $PENPOT_EXPORTER_URI;
+            proxy_pass $penpot_exporter_uri;
         }
 
         location = /.well-known/oauth-authorization-server/api/mcp/oauth {
             proxy_set_header Host $proxy_host;
-            proxy_pass $PENPOT_BACKEND_URI$request_uri;
+            proxy_pass $penpot_backend_uri$request_uri;
         }
 
         location /api {
             proxy_set_header Host $proxy_host;
-            proxy_pass $PENPOT_BACKEND_URI/api;
+            proxy_pass $penpot_backend_uri/api;
             proxy_buffering off;
         }
 
@@ -172,14 +172,14 @@ http {
         location /readyz {
             access_log off;
             proxy_set_header Host $proxy_host;
-            proxy_pass $PENPOT_BACKEND_URI$request_uri;
+            proxy_pass $penpot_backend_uri$request_uri;
         }
 
         location /ws/notifications {
             proxy_set_header Host $proxy_host;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection 'upgrade';
-            proxy_pass $PENPOT_BACKEND_URI/ws/notifications;
+            proxy_pass $penpot_backend_uri/ws/notifications;
         }
 
         include /etc/nginx/overrides/server.d/*.conf;
