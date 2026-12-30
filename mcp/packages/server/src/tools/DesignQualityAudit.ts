@@ -1096,10 +1096,12 @@ export function auditDesignFile(fileInput: unknown, options: Partial<AuditOption
         for (const component of componentList) {
             const rec = obj(component);
             const name = String(rec.name ?? "");
-            if (name && !/(atoms|molecules|organisms|components|foundations|utilities)\s*\//i.test(name)) {
+            const path = String(rec.path ?? "");
+            const qualified = path ? `${path} / ${name}` : name;
+            if (name && !/(atoms|molecules|organisms|components|foundations|utilities)\s*\//i.test(qualified)) {
                 findings.push(
                     makeFinding("component_naming", `Component "${name}" has no atomic-tier prefix.`, {
-                        evidence: { componentId: rec.id, name },
+                        evidence: { componentId: rec.id, name, path },
                     }, "P3")
                 );
             }
@@ -1146,11 +1148,34 @@ export function auditDesignFile(fileInput: unknown, options: Partial<AuditOption
 
     const counts: Record<Severity, number> = { P0: 0, P1: 0, P2: 0, P3: 0 };
     const categoryScores: Record<string, number> = {};
-    for (const category of Object.keys(CATEGORY_WEIGHTS)) categoryScores[category] = 100;
+    const categoryRulePenalties: Record<string, Map<string, { count: number; severity: Severity }>> = {};
+    for (const category of Object.keys(CATEGORY_WEIGHTS)) {
+        categoryScores[category] = 100;
+        categoryRulePenalties[category] = new Map();
+    }
     for (const finding of deduped) {
         counts[finding.severity] += 1;
         const category = CATEGORY_WEIGHTS[finding.category] !== undefined ? finding.category : "content";
-        categoryScores[category] = Math.max(0, (categoryScores[category] ?? 100) - SEVERITY_PENALTY[finding.severity]);
+        const rules = categoryRulePenalties[category] ?? (categoryRulePenalties[category] = new Map());
+        const key = finding.ruleId;
+        const existing = rules.get(key);
+        if (existing) {
+            existing.count += 1;
+            if (SEVERITY_PENALTY[finding.severity] > SEVERITY_PENALTY[existing.severity]) {
+                existing.severity = finding.severity;
+            }
+        } else {
+            rules.set(key, { count: 1, severity: finding.severity });
+        }
+    }
+    for (const category of Object.keys(CATEGORY_WEIGHTS)) {
+        let penalty = 0;
+        for (const { count, severity } of categoryRulePenalties[category]?.values() ?? []) {
+            // Repeated instances of one rule within a large file still matter,
+            // but they must not flatten the whole category score to zero.
+            penalty += SEVERITY_PENALTY[severity] * (1 + 0.15 * Math.log2(Math.max(1, count)));
+        }
+        categoryScores[category] = Math.max(0, Math.min(100, 100 - penalty));
     }
     let weighted = 0;
     for (const [category, weight] of Object.entries(CATEGORY_WEIGHTS)) {
