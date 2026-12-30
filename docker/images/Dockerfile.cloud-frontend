@@ -3,6 +3,11 @@ FROM penpotapp/frontend:2.19.0
 
 USER root
 
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends gzip; \
+    rm -rf /var/lib/apt/lists/*
+
 ADD https://github.com/dhdtech/design.dhdtech.io/releases/download/dhdtech-penpot-20261230/frontend-bundle.tar.gz /tmp/frontend-bundle.tar.gz
 
 COPY docker/images/files/nginx.conf.template /tmp/nginx.conf.template
