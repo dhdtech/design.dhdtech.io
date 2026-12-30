@@ -1,0 +1,13 @@
+# Cloud deployment image: upstream runtime plus the bundle built from this fork.
+FROM penpotapp/backend:2.19.0
+
+USER root
+
+ADD https://github.com/dhdtech/design.dhdtech.io/releases/download/dhdtech-penpot-20261230/backend-bundle.tar.gz /tmp/backend-bundle.tar.gz
+
+RUN set -eux; \
+    tar -xzf /tmp/backend-bundle.tar.gz -C /opt/penpot/backend/; \
+    rm -f /tmp/backend-bundle.tar.gz; \
+    chown -R penpot:penpot /opt/penpot/backend/
+
+USER penpot

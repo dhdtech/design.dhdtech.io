@@ -1,0 +1,35 @@
+# Cloud deployment image: MCP server built from this fork.
+FROM node:24-bookworm-slim AS build
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends curl ca-certificates; \
+    rm -rf /var/lib/apt/lists/*; \
+    npm install -g pnpm@12.8.1
+
+ADD https://github.com/dhdtech/design.dhdtech.io/releases/download/dhdtech-penpot-20261230/mcp-bundle.tar.gz /tmp/mcp-bundle.tar.gz
+
+WORKDIR /opt/penpot/mcp
+
+RUN set -eux; \
+    mkdir -p /opt/penpot/mcp; \
+    tar -xzf /tmp/mcp-bundle.tar.gz -C /opt/penpot/mcp/; \
+    rm -f /tmp/mcp-bundle.tar.gz; \
+    chmod +x ./setup; \
+    ./setup
+
+
+FROM node:24-bookworm-slim AS image
+
+ENV LANG=en_US.UTF-8 \
+    LC_ALL=en_US.UTF-8 \
+    PENPOT_MCP_SERVER_HOST=0.0.0.0
+
+COPY --from=build --chown=node:node /opt/penpot/mcp /opt/penpot/mcp
+
+WORKDIR /opt/penpot/mcp
+USER node
+
+CMD ["node", "index.js", "--multi-user"]
