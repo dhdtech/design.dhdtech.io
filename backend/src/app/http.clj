@@ -19,6 +19,7 @@
    [app.http.errors :as errors]
    [app.http.link-preview :as-alias link-preview]
    [app.http.management :as mgmt]
+   [app.http.mcp-oauth :as-alias mcp-oauth]
    [app.http.middleware :as mw]
    [app.http.security :as sec]
    [app.http.session :as session]
@@ -250,6 +251,7 @@
    [::ws/routes schema:routes]
    [::rpc/routes schema:routes]
    [::oidc/routes schema:routes]
+   [::mcp-oauth/routes schema:routes]
    [::assets/routes schema:routes]
    [::link-preview/routes schema:routes]
    [::debug/routes schema:routes]
@@ -291,4 +293,7 @@
 
      (::ws/routes cfg)
      (::oidc/routes cfg)
-     (::rpc/routes cfg)]]))
+     (::rpc/routes cfg)]
+    ;; OAuth owns form parsing, protocol JSON names and cross-origin handling;
+    ;; it must not inherit the RPC transformations and session middleware above.
+    (::mcp-oauth/routes cfg)]))

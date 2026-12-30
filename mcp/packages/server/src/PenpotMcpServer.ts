@@ -124,6 +124,7 @@ import {
     ListRecentFilesTool,
     ListTeamSharedFilesTool,
 } from "./tools/LibraryTools";
+import { McpAuthentication } from "./McpAuthentication";
 
 /**
  * Session context for request-scoped data.
@@ -214,6 +215,7 @@ export class PenpotMcpServer {
     private app!: Express;
     private httpServer?: HttpServer;
     private readonly mcpHandler: McpHttpHandler;
+    private readonly authentication: McpAuthentication;
     public readonly pluginBridge: PluginBridge;
     private readonly replServer: ReplServer | null;
     private apiDocs: ApiDocs;
@@ -247,6 +249,7 @@ export class PenpotMcpServer {
     private readonly tenant: string;
 
     constructor(private isMultiUser: boolean = false) {
+        this.authentication = new McpAuthentication(process.env.PENPOT_MCP_AUTH_URI, isMultiUser);
         // read port configuration from environment variables
         this.host = process.env.PENPOT_MCP_SERVER_HOST ?? "localhost";
         this.port = parseInt(process.env.PENPOT_MCP_SERVER_PORT ?? "4401", 10);
@@ -496,11 +499,16 @@ export class PenpotMcpServer {
     private setupHttpEndpoints(): void {
         const handleMcpRequest = toNodeHandler(this.mcpHandler);
         this.app.all("/mcp", async (req, res) => {
-            const userToken = req.query.userToken as string | undefined;
+            const authResult = this.authentication.authenticate(req, res);
+            if (authResult.isRejected) {
+                return;
+            }
             this.logger.info(
-                `Received MCP request: method=${req.body?.method ?? "<none>"}; userTokenFp=${PenpotMcpServer.tokenFingerprint(userToken)}`
+                `Received MCP request: method=${req.body?.method ?? "<none>"}; userTokenFp=${PenpotMcpServer.tokenFingerprint(authResult.userToken)}`
             );
-            await this.sessionContext.run({ userToken }, () => handleMcpRequest(req, res, req.body));
+            await this.sessionContext.run({ userToken: authResult.userToken }, () =>
+                handleMcpRequest(req, res, req.body)
+            );
         });
     }
 
@@ -514,6 +522,7 @@ export class PenpotMcpServer {
         return new Promise((resolve, reject) => {
             this.httpServer = this.app.listen(this.port, this.host, async () => {
                 this.logger.info(`Multi-user mode: ${this.isMultiUserMode()}`);
+                this.logger.info(`OAuth enabled: ${this.authentication.isOAuthEnabled}`);
                 this.logger.info(
                     `Multi-instance mode with Redis-backed transport: ${this.redisBridge ? "true" : "false"}`
                 );
