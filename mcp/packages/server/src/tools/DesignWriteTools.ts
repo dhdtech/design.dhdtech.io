@@ -225,6 +225,12 @@ export class CreateTextArgs {
         fontSize: z.union([z.number(), z.string()]).optional().describe("Optional font size of the text."),
         fontFamily: z.string().optional().describe("Optional font family name of the text."),
         fontWeight: z.union([z.number(), z.string()]).optional().describe("Optional font weight of the text."),
+        align: z.enum(["left", "center", "right", "justify"]).optional().describe("Optional horizontal alignment of the text."),
+        verticalAlign: z.enum(["top", "center", "bottom"]).optional().describe("Optional vertical alignment of the text inside its box."),
+        lineHeight: z.union([z.number(), z.string()]).optional().describe("Optional line height multiplier of the text."),
+        letterSpacing: z.union([z.number(), z.string()]).optional().describe("Optional letter spacing of the text."),
+        textTransform: z.enum(["none", "uppercase", "lowercase", "capitalize"]).optional().describe("Optional text transform."),
+        textDecoration: z.enum(["none", "underline", "line-through"]).optional().describe("Optional text decoration."),
         fills: FILLS_SCHEMA,
         parentId: PARENT_ID_SCHEMA,
         ref: REF_SCHEMA,
@@ -241,6 +247,12 @@ export class CreateTextArgs {
     fontSize?: number | string;
     fontFamily?: string;
     fontWeight?: number | string;
+    align?: "left" | "center" | "right" | "justify";
+    verticalAlign?: "top" | "center" | "bottom";
+    lineHeight?: number | string;
+    letterSpacing?: number | string;
+    textTransform?: "none" | "uppercase" | "lowercase" | "capitalize";
+    textDecoration?: "none" | "underline" | "line-through";
     fills?: Record<string, unknown>[];
     parentId?: string;
     ref?: string;
@@ -611,6 +623,12 @@ export class CreateTextTool extends DesignOpsTool<CreateTextArgs> {
                     fontSize: args.fontSize,
                     fontFamily: args.fontFamily,
                     fontWeight: args.fontWeight,
+                    align: args.align,
+                    verticalAlign: args.verticalAlign,
+                    lineHeight: args.lineHeight,
+                    letterSpacing: args.letterSpacing,
+                    textTransform: args.textTransform,
+                    textDecoration: args.textDecoration,
                     fills: args.fills,
                     parentId: args.parentId,
                     ref: args.ref,

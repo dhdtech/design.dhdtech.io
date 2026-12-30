@@ -66,6 +66,7 @@ import {
     ResolveCommentThreadTool,
 } from "./tools/CommentTools";
 import { GetDesignContextTool, GetMetadataTool, GetVariableDefsTool } from "./tools/DesignReadTools";
+import { AuditDesignQualityTool, GetDesignQualityRubricTool } from "./tools/DesignQualityTools";
 import { GenerateCodeTool } from "./tools/CodegenTools";
 import { GetScreenshotTool } from "./tools/ScreenshotTool";
 import { GenerateDesignFromUrlTool } from "./tools/DesignFromUiTool";
@@ -405,6 +406,8 @@ export class PenpotMcpServer {
             new GetMetadataTool(this),
             new GetDesignContextTool(this),
             new GetVariableDefsTool(this),
+            new AuditDesignQualityTool(this),
+            new GetDesignQualityRubricTool(this),
             new GenerateCodeTool(this),
             new GetScreenshotTool(this),
             new GenerateDesignFromUrlTool(this),

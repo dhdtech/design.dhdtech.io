@@ -251,6 +251,30 @@
     (t/is (string? (:fill-color fill)))
     (t/is (== 1 (:fill-opacity fill)))))
 
+(t/deftest add-text-honors-horizontal-and-vertical-alignment
+  (let [prof     (th/create-profile* 1 {:is-active true})
+        file     (create-file! prof)
+        file-id  (:id file)
+        before   (get-file! prof file-id)
+        pid      (page-id before)
+        out      (apply-ops!
+                  prof file-id
+                  [{:op :add-text :page-id pid :ref "label"
+                    :x 100 :y 50 :width 200 :height 48
+                    :text "Book a demo" :font-size 14 :font-weight 600
+                    :align "center" :vertical-align "center"}])
+        after    (get-file! prof file-id)
+        objects  (page-objects after pid)
+        shape    (get objects (-> (result-by-ref out "label") :id))
+        line     (first (:position-data shape))
+        root     (:content shape)]
+    (t/is (nil? (:error out)))
+    (t/is (= "center" (:vertical-align root)))
+    (t/is (= "center" (get-in root [:children 0 :children 0 :text-align])))
+    (t/is (some? line))
+    (t/is (close-to? (:y line) 82.4))
+    (t/is (close-to? (+ (:x line) (/ (:width line) 2.0)) 200.0))))
+
 (t/deftest add-shape-without-page-id-is-validation-error
   (let [prof    (th/create-profile* 1 {:is-active true})
         file    (create-file! prof)

@@ -15,6 +15,16 @@ Read-then-write flow:
 
 Any op that creates an object accepts a `ref` label, and later ops in the same batch can use that label wherever an id is expected (for example as `parentId`). The result maps each `ref` to the created id.
 
+## Minimum Quality Gate (use before sharing or declaring a design done)
+
+Design quality is measured, not asserted. Call `get_design_quality_rubric` once to load the gate definition, then run `audit_design_quality` after every page or design batch:
+
+1. Build foundations first: color/typography/spacing tokens, atoms, molecules, organisms as components before composing pages.
+2. Create text through `create_text` / `apply_design_ops` `add-text` so `position-data` is generated; for button labels pass `align: "center"` and `verticalAlign: "center"` or use a tight measured text box matched to the container center.
+3. Call `audit_design_quality` with `{ fileId }` (optionally `pageId`) and the `excellent` profile. The default gate requires score >= 92, zero P0/P1 findings, and at most 3 P2 findings.
+4. Treat every P0/P1 finding as blocking. Fix the named shapes with design ops, then re-run `audit_design_quality` until `gate.disposition` is `ship`.
+5. Never edit or explain away the audit result; if the gate says `fix` or `rebuild`, repair the design and re-audit. A passing deterministic gate is necessary but not sufficient: still inspect rendered pages with fresh eyes for hierarchy, taste, and content truth.
+
 ## Teams
 - `list_teams` returns the authenticated user's teams; `create_team`, `update_team` and `delete_team` create, rename and remove a team.
 - `list_team_members` returns team members with roles; `update_member_role` changes a role (`owner`, `admin`, `editor`, `viewer`), `remove_member` removes a member.

@@ -116,6 +116,12 @@
           [:font-size {:optional true} [:or :string ::sm/number]]
           [:font-family {:optional true} :string]
           [:font-weight {:optional true} [:or :string ::sm/number]]
+          [:align {:optional true} :string]
+          [:vertical-align {:optional true} :string]
+          [:line-height {:optional true} [:or :string ::sm/number]]
+          [:letter-spacing {:optional true} [:or :string ::sm/number]]
+          [:text-transform {:optional true} :string]
+          [:text-decoration {:optional true} :string]
           [:grow-type {:optional true} schema:grow-type]]
          schema:shape-op-common)
    (into [:map
@@ -513,10 +519,12 @@
     (mapv (fn [paragraph]
             (let [text-nodes (filter txt/is-text-node? (:children paragraph))
                   text       (apply str (map :text text-nodes))
+                  ;; Paragraph attributes are authoritative for alignment and
+                  ;; line-height; stale leaf-node values must not override them.
                   style      (merge defaults
-                                    (select-keys paragraph text-position-style-keys)
                                     (select-keys (first text-nodes)
-                                                 text-position-style-keys))]
+                                                 text-position-style-keys)
+                                    (select-keys paragraph text-position-style-keys))]
               {:text text :style style}))
           paragraphs)))
 
@@ -534,14 +542,47 @@
        node))
    content))
 
+(defn- normalize-text-content-layout
+  [content align vertical-align]
+  (walk/postwalk
+   (fn [node]
+     (cond
+       (and (map? node)
+            (= "root" (:type node))
+            (some? vertical-align))
+       (assoc node :vertical-align vertical-align)
+
+       (and (map? node)
+            (or (= "paragraph" (:type node))
+                (txt/is-text-node? node))
+            (some? align))
+       (assoc node :text-align align)
+
+       :else node))
+   content))
+
+(defn- text-content-vertical-align
+  [shape]
+  (let [value (or (:vertical-align (:content shape)) "top")]
+    (case value
+      "middle" "center"
+      "center" "center"
+      "bottom" "bottom"
+      "top"    "top"
+      "flex-start" "top"
+      "flex-end" "bottom"
+      value)))
+
 (defn- compute-text-position-data
   [shape]
   (when (cfh/text-shape? shape)
     (let [shape-x   (double (or (:x shape) 0))
           shape-y   (double (or (:y shape) 0))
           shape-w   (max 1.0 (double (or (:width shape) 1)))
+          shape-h   (max 1.0 (double (or (:height shape) 1)))
+          vertical  (text-content-vertical-align shape)
           paragraphs (text-shape-paragraphs shape)
-          [entries _]
+          [entries line-index]
           (reduce
            (fn [[entries line-index] {:keys [text style]}]
              (let [font-size (text-font-size style)
@@ -562,7 +603,7 @@
                                    "center" (+ shape-x (/ (- shape-w line-w) 2.0))
                                    "right"  (+ shape-x (- shape-w line-w))
                                    (+ shape-x 0.0))
-                          base-y (+ shape-y (* (inc index) line-h))
+                          base-y (+ (* (inc index) line-h))
                           entry  {:x line-x
                                   :y base-y
                                   :width line-w
@@ -579,8 +620,16 @@
                 [entries line-index]
                 lines)))
            [[] 0]
-           paragraphs)]
-      (vec entries))))
+           paragraphs)
+          total-h  (* (max 1 line-index) (if-let [first-entry (first entries)]
+                                           (:height first-entry)
+                                           (text-line-height {} 14.0)))
+          offset-y (case vertical
+                     "center" (/ (- shape-h total-h) 2.0)
+                     "bottom" (- shape-h total-h)
+                     0.0)
+          entries  (mapv #(update % :y + shape-y offset-y) entries)]
+      entries)))
 
 (defn- normalize-path-content
   [content]
@@ -1121,10 +1170,24 @@
                      ;; Server-side font resolution is not available; the
                      ;; default font-id/font-variant-id stay unchanged.
                      (some? (:font-weight op))
-                     (assoc :font-weight (number->string (:font-weight op))))]
+                     (assoc :font-weight (number->string (:font-weight op)))
+                     (some? (:align op))
+                     (assoc :text-align (:align op))
+                     (some? (:vertical-align op))
+                     (assoc :vertical-align (:vertical-align op))
+                     (some? (:line-height op))
+                     (assoc :line-height (number->string (:line-height op)))
+                     (some? (:letter-spacing op))
+                     (assoc :letter-spacing (number->string (:letter-spacing op)))
+                     (some? (:text-transform op))
+                     (assoc :text-transform (:text-transform op))
+                     (some? (:text-decoration op))
+                     (assoc :text-decoration (:text-decoration op)))]
         (let [shape (-> shape
                         (update :content txt/change-text (:text op) styles)
                         (update :content normalize-text-content-fonts)
+                        (update :content normalize-text-content-layout
+                                (:align op) (:vertical-align op))
                         (dissoc :position-data))]
           (assoc shape :position-data (compute-text-position-data shape))))
       shape)))
@@ -1281,7 +1344,7 @@
                                         :font-id :font-variant-id :font-style
                                         :line-height :letter-spacing
                                         :text-transform :text-decoration
-                                        :fills])
+                                        :text-align :fills])
         node-pred  (fn [node]
                      (or (txt/is-text-node? node)
                          (txt/is-paragraph-node? node)))]
