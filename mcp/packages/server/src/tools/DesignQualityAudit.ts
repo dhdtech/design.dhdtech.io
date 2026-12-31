@@ -406,21 +406,51 @@ function findBackground(
     const y = num(text.y);
     const w = num(text.width);
     const h = num(text.height);
-    const cx = x + w / 2;
-    const cy = y + h / 2;
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const shape of shapes) byId.set(String(shape.id ?? ""), shape);
+    // Walk up to the nearest opaque ancestor: that is the surface the text sits on.
+    // Overlapping graphics outside that ancestor are painted behind it and must
+    // not be treated as the text backdrop.
+    let ancestor: Record<string, unknown> | undefined;
+    let cursor = byId.get(String(text["parent-id"] ?? ""));
+    const guard = new Set<string>();
+    while (cursor && !guard.has(String(cursor.id))) {
+        guard.add(String(cursor.id));
+        if (firstFill(cursor.fills)) {
+            ancestor = cursor;
+            break;
+        }
+        cursor = byId.get(String(cursor["parent-id"] ?? ""));
+    }
+    if (!ancestor) ancestor = shapes.find((shape) => String(shape.id) === "00000000-0000-0000-0000-000000000000");
+    const ancestorId = ancestor ? String(ancestor.id) : undefined;
+    const isInsideAncestor = (shape: Record<string, unknown>): boolean => {
+        if (!ancestorId) return true;
+        let current: Record<string, unknown> | undefined = shape;
+        const seen = new Set<string>();
+        while (current && !seen.has(String(current.id))) {
+            const id = String(current.id ?? "");
+            if (id === ancestorId) return true;
+            seen.add(id);
+            current = byId.get(String(current["parent-id"] ?? ""));
+        }
+        return false;
+    };
     const candidates = shapes.filter((shape) => {
         if (shape.id === text.id || shape.type === "text" || !isVisible(shape)) return false;
         const fill = firstFill(shape.fills);
         if (!fill) return false;
+        if (!isInsideAncestor(shape)) return false;
         const sx = num(shape.x);
         const sy = num(shape.y);
         const sw = num(shape.width);
         const sh = num(shape.height);
         if (sw <= 0 || sh <= 0) return false;
-        return cx >= sx && cx <= sx + sw && cy >= sy && cy <= sy + sh;
+        const tol = 2;
+        return x >= sx - tol && y >= sy - tol && x + w <= sx + sw + tol && y + h <= sy + sh + tol;
     });
     candidates.sort((a, b) => num(a.width) * num(a.height) - num(b.width) * num(b.height));
-    return candidates[0];
+    return candidates[0] ?? ancestor;
 }
 
 function textStyle(shape: Record<string, unknown>) {
@@ -916,7 +946,9 @@ export function auditDesignFile(fileInput: unknown, options: Partial<AuditOption
                 height: num(container.height),
             };
             const fill = firstFill(container.fills);
-            buttonStyles.add(`${fill?.["fill-color"] ?? "-"}|${Math.round(cbox.height)}|${Math.round(num(container["border-radius"], 0))}`);
+            if (/(button|cta|btn)/.test(cname.toLowerCase())) {
+                buttonStyles.add(`${fill?.["fill-color"] ?? "-"}|${Math.round(cbox.height)}|${Math.round(num(container["border-radius"], 0))}`);
+            }
             const matches = textEntries.filter(({ shape, rect }) => {
                 if (shape.id === container.id || !isVisible(shape)) return false;
                 const isDescendant = shape["parent-id"] === container.id;
@@ -978,7 +1010,8 @@ export function auditDesignFile(fileInput: unknown, options: Partial<AuditOption
                 );
             }
         }
-        if (buttonStyles.size > 4) {
+        const isSystemShowcase = /brand overview|foundations|atoms|molecules|organisms/i.test(pageName);
+        if (!isSystemShowcase && buttonStyles.size > 4) {
             findings.push(
                 makeFinding("button_style_drift", `Page "${pageName}" mixes ${buttonStyles.size} button styles.`, {
                     pageId,
